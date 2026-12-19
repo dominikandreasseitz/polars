@@ -5,7 +5,7 @@ use std::sync::Arc;
 use polars_core::frame::DataFrame;
 use polars_core::prelude::*;
 use polars_core::runtime::ASYNC;
-use polars_core::schema::SchemaRef;
+use polars_core::schema::Schema;
 use polars_core::series::Series;
 use polars_expr::hash_keys::KeyEncoder;
 use polars_ooc::{ParameterFreeSpillContext, RandomSpillContext, SpillFrame};
@@ -25,7 +25,7 @@ use crate::pipe::PortReceiver;
 #[cfg(any(feature = "asof_join", feature = "iejoin"))]
 #[derive(Debug)]
 pub(super) struct JoinPayload {
-    pub schema: SchemaRef,
+    pub schema: Arc<Schema>,
     indices: Vec<usize>,
 }
 
@@ -100,7 +100,7 @@ impl JoinPayload {
 
 #[derive(Clone, Debug)]
 pub(super) struct SpillFrameSearchBuffer {
-    schema: SchemaRef,
+    schema: Arc<Schema>,
     // Use Arc<_> to prevent unspilling the SpillFrames when splitting the DFSB.
     sfs_at_offsets: BTreeMap<usize, Arc<SpillFrame>>,
     spill_ctx: RandomSpillContext,
@@ -110,7 +110,7 @@ pub(super) struct SpillFrameSearchBuffer {
 }
 
 impl SpillFrameSearchBuffer {
-    pub(super) fn empty_with_schema(schema: SchemaRef, spill_ctx: RandomSpillContext) -> Self {
+    pub(super) fn empty_with_schema(schema: Arc<Schema>, spill_ctx: RandomSpillContext) -> Self {
         SpillFrameSearchBuffer {
             schema,
             sfs_at_offsets: BTreeMap::new(),
@@ -539,7 +539,7 @@ mod tests {
         let schema = Arc::new(Schema::from_iter([Field::new("k".into(), DataType::Int64)]));
         let mut buf = SpillFrameSearchBuffer::empty_with_schema(
             schema,
-            RandomSpillContext::new("test".into(), None),
+            RandomSpillContext::new("test".into(), None, None),
         );
         for i in 0..frames {
             let start = (i * rows_per_frame) as i64;

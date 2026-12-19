@@ -28,7 +28,7 @@ fn ok_checker(_i: usize, _state: &ExpressionConversionState) -> PolarsResult<()>
 pub fn create_physical_expressions_from_irs(
     exprs: &[ExprIR],
     expr_arena: &mut Arena<AExpr>,
-    schema: &SchemaRef,
+    schema: &Arc<Schema>,
     state: &mut ExpressionConversionState,
 ) -> PolarsResult<Vec<Arc<dyn PhysicalExpr>>> {
     create_physical_expressions_check_state(exprs, expr_arena, schema, state, ok_checker)
@@ -37,7 +37,7 @@ pub fn create_physical_expressions_from_irs(
 pub(crate) fn create_physical_expressions_check_state<F>(
     exprs: &[ExprIR],
     expr_arena: &mut Arena<AExpr>,
-    schema: &SchemaRef,
+    schema: &Arc<Schema>,
     state: &mut ExpressionConversionState,
     checker: F,
 ) -> PolarsResult<Vec<Arc<dyn PhysicalExpr>>>
@@ -59,7 +59,7 @@ where
 pub(crate) fn create_physical_expressions_from_nodes(
     exprs: &[Node],
     expr_arena: &mut Arena<AExpr>,
-    schema: &SchemaRef,
+    schema: &Arc<Schema>,
     state: &mut ExpressionConversionState,
 ) -> PolarsResult<Vec<Arc<dyn PhysicalExpr>>> {
     create_physical_expressions_from_nodes_check_state(exprs, expr_arena, schema, state, ok_checker)
@@ -68,7 +68,7 @@ pub(crate) fn create_physical_expressions_from_nodes(
 pub(crate) fn create_physical_expressions_from_nodes_check_state<F>(
     exprs: &[Node],
     expr_arena: &mut Arena<AExpr>,
-    schema: &SchemaRef,
+    schema: &Arc<Schema>,
     state: &mut ExpressionConversionState,
     checker: F,
 ) -> PolarsResult<Vec<Arc<dyn PhysicalExpr>>>
@@ -129,7 +129,7 @@ impl ExpressionConversionState {
 pub fn create_physical_expr(
     expr_ir: &ExprIR,
     expr_arena: &mut Arena<AExpr>,
-    schema: &SchemaRef, // Schema of the input.
+    schema: &Arc<Schema>, // Schema of the input.
     state: &mut ExpressionConversionState,
 ) -> PolarsResult<Arc<dyn PhysicalExpr>> {
     let phys_expr = create_physical_expr_inner(expr_ir.node(), expr_arena, schema, state)?;
@@ -149,7 +149,7 @@ pub fn create_physical_expr(
 pub fn create_window_expr(
     expression: Node,
     expr_arena: &mut Arena<AExpr>,
-    schema: &SchemaRef, // Schema of the input.
+    schema: &Arc<Schema>, // Schema of the input.
     state: &mut ExpressionConversionState,
 ) -> PolarsResult<WindowExpr> {
     let aexpr = expr_arena.get(expression);
@@ -253,7 +253,7 @@ pub fn create_window_expr(
 fn create_physical_expr_inner(
     expression: Node,
     expr_arena: &mut Arena<AExpr>,
-    schema: &SchemaRef, // Schema of the input.
+    schema: &Arc<Schema>, // Schema of the input.
     state: &mut ExpressionConversionState,
 ) -> PolarsResult<Arc<dyn PhysicalExpr>> {
     use AExpr::*;
@@ -605,6 +605,7 @@ fn create_physical_expr_inner(
                 is_scalar,
                 true,
                 false,
+                false,
             )))
         },
         Eval {
@@ -687,7 +688,7 @@ fn create_physical_expr_inner(
             let input = create_physical_expr_inner(expr, expr_arena, schema, state)?;
 
             let mut eval_schema = schema.as_ref().clone();
-            eval_schema.insert(get_pl_structfields_name(), input_field.dtype().clone());
+            eval_schema.with_column(get_pl_structfields_name(), input_field.dtype().clone());
             let eval_schema = Arc::new(eval_schema);
 
             let evaluation = evaluation
@@ -732,6 +733,7 @@ fn create_physical_expr_inner(
                 is_scalar,
                 is_fallible,
                 inputs_are_row_wise(&function),
+                varies_per_row(&function),
             )))
         },
 
@@ -772,6 +774,7 @@ fn create_physical_expr_inner(
                 false,
                 false,
                 false,
+                false,
             )))
         },
     }
@@ -808,6 +811,20 @@ fn inputs_are_row_wise(function: &IRFunctionExpr) -> bool {
         F::Boolean(IRBooleanFunction::IsClose { .. }) => true,
         #[cfg(feature = "concat_str")]
         F::StringExpr(IRStringFunction::ConcatHorizontal { .. }) => true,
+        _ => false,
+    }
+}
+
+/// Whether the function can give equal rows different results within one call, which a result
+/// that only changes between calls (`DynamicPred`) doesn't.
+fn varies_per_row(function: &IRFunctionExpr) -> bool {
+    match function {
+        #[cfg(feature = "list_sample")]
+        IRFunctionExpr::ListExpr(IRListFunction::Sample { seed: None, .. }) => true,
+        #[cfg(feature = "ffi_plugin")]
+        IRFunctionExpr::FfiPlugin {
+            is_deterministic, ..
+        } => !is_deterministic,
         _ => false,
     }
 }

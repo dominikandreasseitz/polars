@@ -1,10 +1,11 @@
+use std::sync::Arc;
 use std::sync::atomic::AtomicU64;
 
 use futures::FutureExt;
 use polars_arrow::array::builder::ShareStrategy;
 use polars_core::config;
 use polars_core::frame::builder::DataFrameBuilder;
-use polars_core::schema::SchemaRef;
+use polars_core::schema::Schema;
 use polars_expr::idx_table::IdxTable;
 use polars_ooc::{MostRecentSpillContext, memory_manager};
 use polars_utils::IdxSize;
@@ -56,7 +57,7 @@ impl PartitionBuilder {
     pub fn new(
         index: usize,
         table: &dyn IdxTable,
-        payload_schema: SchemaRef,
+        payload_schema: Arc<Schema>,
         estimated_keys: usize,
     ) -> Self {
         let mut table = table.new_empty();
@@ -237,7 +238,7 @@ impl BuildState {
         let table_bytes = stats.all_tables_bytes(null_rows_in_tables);
         let table_rows = stats.table_rows(null_rows_in_tables);
         let spill_ctx =
-            MostRecentSpillContext::new("equi-join-partition".into(), state.task_metrics.clone());
+            state.spill_context("equi-join-partition".into(), MostRecentSpillContext::new);
         let plan = BuildPlan::new(table_bytes, table_rows, unordered, spill_ctx, tuning, state);
         let num_partitions = plan.num_partitions;
         let partitioner = HashPartitioner::new(num_partitions, 0);
